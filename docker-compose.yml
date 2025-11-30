@@ -1,0 +1,112 @@
+version: '3.8'
+
+services:
+  # PostgreSQL Database
+  postgres:
+    image: postgres:15-alpine
+    container_name: xeno-postgres
+    environment:
+      POSTGRES_DB: xeno_db
+      POSTGRES_USER: xeno_user
+      POSTGRES_PASSWORD: xeno_password
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./backend/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U xeno_user -d xeno_db"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    networks:
+      - xeno-network
+
+  # Redis Cache
+  redis:
+    image: redis:7-alpine
+    container_name: xeno-redis
+    ports:
+      - "6379:6379"
+    command: redis-server --appendonly yes
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    networks:
+      - xeno-network
+
+  # Backend API
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: xeno-backend
+    ports:
+      - "8000:8000"
+    environment:
+      - NODE_ENV=development
+      - DATABASE_URL=file:./prisma/dev.db
+      - JWT_SECRET=your-development-jwt-secret
+      - JWT_REFRESH_SECRET=your-development-refresh-secret
+      - REDIS_URL=redis://redis:6379
+      - PORT=8000
+      - FRONTEND_URL=http://localhost:3000
+      - SHOPIFY_API_KEY=your-shopify-api-key
+      - SHOPIFY_API_SECRET=your-shopify-api-secret
+      - SHOPIFY_APP_URL=http://localhost:8000
+      - CORS_ORIGIN=http://localhost:3000
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    volumes:
+      - ./backend:/app
+      - /app/node_modules
+      - backend_data:/app/prisma
+      - ./logs:/app/logs
+    networks:
+      - xeno-network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/api/v1/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # Frontend Application
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: xeno-frontend
+    ports:
+      - "3000:3000"
+    environment:
+      - NODE_ENV=development
+      - NEXT_PUBLIC_API_URL=http://localhost:8000/api/v1
+      - NEXTAUTH_URL=http://localhost:3000
+      - NEXTAUTH_SECRET=your-nextauth-development-secret
+      - NEXT_PUBLIC_SHOPIFY_APP_URL=http://localhost:8000
+      - NEXT_PUBLIC_ENABLE_ANALYTICS=true
+      - NEXT_PUBLIC_ENABLE_EXPORT=true
+    depends_on:
+      - backend
+    volumes:
+      - ./frontend:/app
+      - /app/node_modules
+      - /app/.next
+    networks:
+      - xeno-network
+
+volumes:
+  postgres_data:
+  redis_data:
+  backend_data:
+
+networks:
+  xeno-network:
+    driver: bridge

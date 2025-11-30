@@ -1,0 +1,203 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model Tenant {
+  id               String    @id @default(cuid())
+  shopifyDomain    String    @unique // e.g., "mystore.myshopify.com"
+  shopName         String?   // Display name of the shop
+  accessToken      String?   // Encrypted Shopify access token
+  shopifyShopId    String?   // Shopify's internal shop ID
+  email            String?
+  country          String?
+  currency         String?
+  timezone         String?
+  planName         String?
+  isActive         Boolean   @default(true)
+  webhooksSetup    Boolean   @default(false)
+  lastSyncAt       DateTime?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  // Relations
+  users       User[]
+  customers   Customer[]
+  orders      Order[]
+  products    Product[]
+  syncLogs    SyncLog[]
+
+  @@map("tenants")
+}
+
+model User {
+  id               String    @id @default(cuid())
+  email            String    @unique
+  passwordHash     String
+  firstName        String?
+  lastName         String?
+  role             String    @default("ADMIN") // ADMIN, MEMBER, VIEWER
+  isActive         Boolean   @default(true)
+  lastLoginAt      DateTime?
+  passwordResetToken String?
+  passwordResetExpires DateTime?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  // Relations
+  tenant     Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  tenantId   String
+
+  @@map("users")
+}
+
+model Customer {
+  id                   String    @id @default(cuid())
+  shopifyCustomerId    String    // Shopify's customer ID
+  email                String?
+  firstName            String?
+  lastName             String?
+  phone                String?
+  acceptsMarketing     Boolean   @default(false)
+  totalSpent           Float     @default(0)
+  ordersCount          Int       @default(0)
+  averageOrderValue    Float     @default(0)
+  lastOrderAt          DateTime?
+  tags                 String?   // Comma-separated tags
+  city                 String?
+  province             String?
+  country              String?
+  zipCode              String?
+  createdAt            DateTime  @default(now())
+  updatedAt            DateTime  @updatedAt
+
+  // Relations
+  tenant     Tenant  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  tenantId   String
+  orders     Order[]
+
+  @@unique([tenantId, shopifyCustomerId])
+  @@map("customers")
+}
+
+model Order {
+  id                  String            @id @default(cuid())
+  shopifyOrderId      String            // Shopify's order ID
+  orderNumber         String            // Human-readable order number
+  email               String?
+  phone               String?
+  totalPrice          Float
+  subtotalPrice       Float
+  totalDiscounts      Float             @default(0)
+  totalTax            Float             @default(0)
+  currency            String
+  financialStatus     String            // PENDING, AUTHORIZED, PARTIALLY_PAID, PAID, PARTIALLY_REFUNDED, REFUNDED, VOIDED
+  fulfillmentStatus   String            // FULFILLED, PARTIAL, UNFULFILLED, CANCELLED
+  tags                String?           // Comma-separated tags
+  note                String?
+  gateway             String?
+  test                Boolean           @default(false)
+  cancelled           Boolean           @default(false)
+  cancelledAt         DateTime?
+  cancelReason        String?
+  shippingAddress     String?           // JSON string
+  billingAddress      String?           // JSON string
+  processedAt         DateTime?
+  createdAt           DateTime          @default(now())
+  updatedAt           DateTime          @updatedAt
+
+  // Relations
+  tenant       Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  tenantId     String
+  customer     Customer?   @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  customerId   String?
+  orderItems   OrderItem[]
+
+  @@unique([tenantId, shopifyOrderId])
+  @@map("orders")
+}
+
+model OrderItem {
+  id                  String   @id @default(cuid())
+  shopifyLineItemId   String   // Shopify's line item ID
+  title               String
+  quantity            Int
+  price               Float
+  totalDiscount       Float    @default(0)
+  sku                 String?
+  vendor              String?
+  productExists       Boolean  @default(true)
+  grams               Int?
+  requiresShipping    Boolean  @default(true)
+  taxable             Boolean  @default(true)
+  giftCard            Boolean  @default(false)
+  fulfillmentService  String?
+  fulfillmentStatus   String?
+  variantId           String?
+  variantTitle        String?
+
+  // Relations
+  order      Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  orderId    String
+  product    Product? @relation(fields: [productId], references: [id], onDelete: SetNull)
+  productId  String?
+
+  @@map("order_items")
+}
+
+model Product {
+  id                  String   @id @default(cuid())
+  shopifyProductId    String   // Shopify's product ID
+  title               String
+  vendor              String?
+  productType         String?
+  handle              String?
+  status              String   @default("active")
+  price               Float    @default(0)
+  compareAtPrice      Float?
+  inventoryQuantity   Int      @default(0)
+  inventoryPolicy     String?
+  inventoryTracking   String?
+  tags                String?  // Comma-separated tags
+  images              String?  // Comma-separated image URLs
+  sku                 String?
+  barcode             String?
+  weight              Float?
+  weightUnit          String?
+  requiresShipping    Boolean  @default(true)
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  // Relations
+  tenant       Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  tenantId     String
+  orderItems   OrderItem[]
+
+  @@unique([tenantId, shopifyProductId])
+  @@map("products")
+}
+
+model SyncLog {
+  id              String          @id @default(cuid())
+  syncType        String          // CUSTOMERS, ORDERS, PRODUCTS, FULL_SYNC
+  status          String          // PENDING, IN_PROGRESS, COMPLETED, FAILED
+  totalRecords    Int             @default(0)
+  recordsSynced   Int             @default(0)
+  recordsFailed   Int             @default(0)
+  errorMessage    String?
+  startedAt       DateTime        @default(now())
+  completedAt     DateTime?
+
+  // Relations
+  tenant     Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  tenantId   String
+
+  @@map("sync_logs")
+}
